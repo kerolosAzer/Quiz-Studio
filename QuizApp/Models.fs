@@ -12,6 +12,11 @@ type Question = {
     Points: int
 }
 
+type Quiz = {
+    Title: string
+    Questions: Question list
+}
+
 type QuizState = {
     CurrentIndex: int
     UserAnswers: Map<int, string>

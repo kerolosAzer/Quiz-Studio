@@ -45,3 +45,35 @@ module QuestionsBank =
 
     let deleteQuiz (title: string) =
         quizzes <- quizzes |> List.filter (fun q -> q.Title <> title)
+
+    let mutable allQuestions : Question list = []
+
+    let getAvailableQuizzes = getQuizTitles
+
+    let loadQuizByName title =
+        match findQuiz title with
+        | Some quiz ->
+            allQuestions <- quiz.Questions
+            true
+        | None -> false
+
+    let clearQuestions () =
+        allQuestions <- []
+
+    let addQuestion text questionType correctAnswer points =
+        let nextId = (allQuestions |> List.fold (fun highest question -> max highest question.Id) 0) + 1
+        let question = {
+            Id = nextId
+            Text = text
+            Type = questionType
+            CorrectAnswer = correctAnswer
+            Points = points
+        }
+        allQuestions <- allQuestions @ [ question ]
+
+    let removeQuestion id =
+        allQuestions <- allQuestions |> List.filter (fun question -> question.Id <> id)
+
+    let publishQuiz title = saveQuiz title allQuestions
+
+    let deleteQuizByName = deleteQuiz
