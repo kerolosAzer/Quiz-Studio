@@ -15,6 +15,7 @@ type Question = {
 type Quiz = {
     Title: string
     Questions: Question list
+    DurationMinutes: int
 }
 
 type QuizState = {

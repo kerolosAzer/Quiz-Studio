@@ -123,8 +123,16 @@ module Program =
 
         let mutable navigateToWelcome = fun () -> ()
         let mutable navigateToInstructor = fun () -> ()
-        let mutable navigateToStudentQuiz = fun () -> ()
+        let mutable navigateToStudentQuiz = fun (_: int) -> ()
         let mutable navigateToResults = fun () -> ()
+
+        use quizTimer = new Timer(Interval = 250)
+        let mutable updateCountdown = ignore
+        quizTimer.Tick.Add(fun _ -> updateCountdown ())
+
+        let stopQuizTimer () =
+            quizTimer.Stop()
+            updateCountdown <- ignore
 
         homeBtn.Click.Add(fun _ -> navigateToWelcome ())
 
@@ -132,6 +140,7 @@ module Program =
         // 1. شاشة البداية (Welcome Screen)
         // ==========================================
         navigateToWelcome <- fun () ->
+            stopQuizTimer ()
             workspacePanel.Controls.Clear()
             homeBtn.Visible <- false
 
@@ -205,12 +214,13 @@ module Program =
                     MessageBox.Show("No quizzes are published yet. Please ask your instructor to publish a quiz.", "No Quizzes Available", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
                 else
                     let chosenQuiz = quizCombo.SelectedItem.ToString()
-                    if QuestionsBank.loadQuizByName chosenQuiz then
+                    match QuestionsBank.loadQuizByName chosenQuiz with
+                    | Some quiz ->
                         studentName <- nameBox.Text.Trim()
                         currentQuizTitle <- chosenQuiz
                         state <- { CurrentIndex = 0; UserAnswers = Map.empty }
-                        navigateToStudentQuiz ()
-                    else
+                        navigateToStudentQuiz quiz.DurationMinutes
+                    | None ->
                         MessageBox.Show("Could not load the selected quiz.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error) |> ignore
             )
             studentCard.Controls.Add(stTitle)
@@ -351,7 +361,9 @@ module Program =
             )
 
             let quizTitleLbl = new Label(Text = "Quiz Title (e.g. CS101 - Midterm):", Location = Point(575, 132), AutoSize = true, Font = new Font("Segoe UI", 10.0f, FontStyle.Bold), ForeColor = primaryColor)
-            let quizTitleBox = new TextBox(Location = Point(575, 156), Width = 490, Font = new Font("Segoe UI", 11.5f), PlaceholderText = "Enter unique quiz name...")
+            let quizTitleBox = new TextBox(Location = Point(575, 156), Width = 330, Font = new Font("Segoe UI", 11.5f), PlaceholderText = "Enter unique quiz name...")
+            let durationLabel = new Label(Text = "Duration (minutes):", Location = Point(925, 132), AutoSize = true, Font = new Font("Segoe UI", 10.0f, FontStyle.Bold), ForeColor = primaryColor)
+            let durationInput = new NumericUpDown(Location = Point(925, 156), Width = 140, Minimum = 1M, Maximum = 180M, Value = decimal QuestionsBank.defaultDurationMinutes, Font = new Font("Segoe UI", 11.5f))
 
             let questionsListBox = new ListBox(Location = Point(575, 200), Width = 490, Height = 295, Font = new Font("Segoe UI", 10.5f))
 
@@ -407,9 +419,12 @@ module Program =
             existingCombo.SelectedIndexChanged.Add(fun _ ->
                 if existingCombo.SelectedIndex >= 0 then
                     let selectedName = existingCombo.SelectedItem.ToString()
-                    if QuestionsBank.loadQuizByName selectedName then
+                    match QuestionsBank.loadQuizByName selectedName with
+                    | Some quiz ->
                         quizTitleBox.Text <- selectedName
+                        durationInput.Value <- decimal quiz.DurationMinutes
                         refreshList ()
+                    | None -> ()
             )
 
             deleteQuizBtn.Click.Add(fun _ ->
@@ -418,6 +433,7 @@ module Program =
                     QuestionsBank.deleteQuizByName selectedName
                     QuestionsBank.clearQuestions ()
                     quizTitleBox.Clear()
+                    durationInput.Value <- decimal QuestionsBank.defaultDurationMinutes
                     refreshQuizzesDropdown ()
                     refreshList ()
                     MessageBox.Show(sprintf "Quiz '%s' deleted." selectedName, "Deleted", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
@@ -475,6 +491,7 @@ module Program =
             newQuizBtn.Click.Add(fun _ ->
                 QuestionsBank.clearQuestions ()
                 quizTitleBox.Clear()
+                durationInput.Value <- decimal QuestionsBank.defaultDurationMinutes
                 existingCombo.SelectedIndex <- -1
                 refreshList ()
             )
@@ -485,7 +502,7 @@ module Program =
                     MessageBox.Show("Please enter a Quiz Title (e.g. Math Quiz 1) before publishing.", "Title Required", MessageBoxButtons.OK, MessageBoxIcon.Warning) |> ignore
                     quizTitleBox.Focus() |> ignore
                 else
-                    QuestionsBank.publishQuiz title
+                    QuestionsBank.publishQuiz title (int durationInput.Value)
                     refreshQuizzesDropdown ()
                     MessageBox.Show(sprintf "Quiz '%s' is now live! Students can select it from the Student Portal." title, "Published Successfully", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
             )
@@ -506,6 +523,8 @@ module Program =
             mainCard.Controls.Add(deleteQuizBtn)
             mainCard.Controls.Add(quizTitleLbl)
             mainCard.Controls.Add(quizTitleBox)
+            mainCard.Controls.Add(durationLabel)
+            mainCard.Controls.Add(durationInput)
             mainCard.Controls.Add(questionsListBox)
             mainCard.Controls.Add(deleteQBtn)
             mainCard.Controls.Add(newQuizBtn)
@@ -517,7 +536,7 @@ module Program =
         // ==========================================
         // 3. شاشة الطالب (أداء الامتحان المختار)
         // ==========================================
-        navigateToStudentQuiz <- fun () ->
+        navigateToStudentQuiz <- fun durationMinutes ->
             workspacePanel.Controls.Clear()
             homeBtn.Visible <- true
 
@@ -583,6 +602,8 @@ module Program =
                 Cursor = Cursors.Hand
             )
 
+            let timerLabel = new Label(Location = Point(45, 507), AutoSize = true, Font = new Font("Segoe UI", 12.0f, FontStyle.Bold), ForeColor = headerColor)
+
             let nextButton = new Button(
                 Text = "Next →",
                 Location = Point(725, 495),
@@ -601,6 +622,7 @@ module Program =
             quizCard.Controls.Add(questionLabel)
             quizCard.Controls.Add(optionsPanel)
             quizCard.Controls.Add(prevButton)
+            quizCard.Controls.Add(timerLabel)
             quizCard.Controls.Add(nextButton)
 
             let getCurrentInput () : string option =
@@ -615,7 +637,11 @@ module Program =
                 let currentQ = QuestionsBank.allQuestions.[state.CurrentIndex]
                 match getCurrentInput () with
                 | Some ans -> state <- { state with UserAnswers = Map.add currentQ.Id ans state.UserAnswers }
-                | None -> ()
+                | None -> state <- { state with UserAnswers = Map.remove currentQ.Id state.UserAnswers }
+
+            let submitQuiz () =
+                saveCurrentAnswer ()
+                navigateToResults ()
 
             let renderQuestion () =
                 let questions = QuestionsBank.allQuestions
@@ -660,20 +686,28 @@ module Program =
             )
 
             nextButton.Click.Add(fun _ ->
-                saveCurrentAnswer ()
                 if state.CurrentIndex < QuestionsBank.allQuestions.Length - 1 then
+                    saveCurrentAnswer ()
                     state <- { state with CurrentIndex = state.CurrentIndex + 1 }
                     renderQuestion ()
                 else
-                    navigateToResults ()
+                    submitQuiz ()
             )
 
             renderQuestion ()
+            let elapsed = System.Diagnostics.Stopwatch.StartNew()
+            updateCountdown <- fun () ->
+                let secondsLeft = max 0 (int (Math.Ceiling(float (durationMinutes * 60) - elapsed.Elapsed.TotalSeconds)))
+                timerLabel.Text <- sprintf "Time left: %02d:%02d" (secondsLeft / 60) (secondsLeft % 60)
+                if secondsLeft = 0 then submitQuiz ()
+            updateCountdown ()
+            quizTimer.Start()
 
         // ==========================================
         // 4. شاشة النتيجة النهائية
         // ==========================================
         navigateToResults <- fun () ->
+            stopQuizTimer ()
             workspacePanel.Controls.Clear()
             homeBtn.Visible <- true
 

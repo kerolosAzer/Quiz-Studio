@@ -1,6 +1,8 @@
 namespace QuizApp
 
 module QuestionsBank =
+    let defaultDurationMinutes = 10
+
     let private sampleQuestions = [
         {
             Id = 1
@@ -26,7 +28,7 @@ module QuestionsBank =
     ]
 
     let mutable quizzes : Quiz list = [
-        { Title = "F# Basics"; Questions = sampleQuestions }
+        { Title = "F# Basics"; Questions = sampleQuestions; DurationMinutes = 1 }
     ]
 
     let getQuizTitles () : string list =
@@ -35,8 +37,8 @@ module QuestionsBank =
     let findQuiz (title: string) : Quiz option =
         quizzes |> List.tryFind (fun q -> q.Title = title)
 
-    let saveQuiz (title: string) (questions: Question list) =
-        let newQuiz = { Title = title.Trim(); Questions = questions }
+    let saveQuiz (title: string) durationMinutes (questions: Question list) =
+        let newQuiz = { Title = title.Trim(); Questions = questions; DurationMinutes = durationMinutes }
         let exists = quizzes |> List.exists (fun q -> q.Title = newQuiz.Title)
         if exists then
             quizzes <- quizzes |> List.map (fun q -> if q.Title = newQuiz.Title then newQuiz else q)
@@ -54,8 +56,8 @@ module QuestionsBank =
         match findQuiz title with
         | Some quiz ->
             allQuestions <- quiz.Questions
-            true
-        | None -> false
+            Some quiz
+        | None -> None
 
     let clearQuestions () =
         allQuestions <- []
@@ -74,6 +76,6 @@ module QuestionsBank =
     let removeQuestion id =
         allQuestions <- allQuestions |> List.filter (fun question -> question.Id <> id)
 
-    let publishQuiz title = saveQuiz title allQuestions
+    let publishQuiz title durationMinutes = saveQuiz title durationMinutes allQuestions
 
     let deleteQuizByName = deleteQuiz
