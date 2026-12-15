@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <Compile Include="Models.fs" />
+    <Compile Include="Storage.fs" />
     <Compile Include="Questions.fs" />
     <Compile Include="QuizLogic.fs" />
     <Compile Include="Program.fs" />

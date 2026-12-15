@@ -1,6 +1,8 @@
 namespace QuizApp
 
 module QuestionsBank =
+    let defaultDurationMinutes = 10
+
     let private sampleQuestions = [
         {
             Id = 1
@@ -25,9 +27,21 @@ module QuestionsBank =
         }
     ]
 
-    let mutable quizzes : Quiz list = [
-        { Title = "F# Basics"; Questions = sampleQuestions }
+    let private defaultQuizzes = [
+        { Title = "F# Basics"; Questions = sampleQuestions; DurationMinutes = 1 }
     ]
+
+    let mutable private quizzes = defaultQuizzes
+    let mutable private quizzesLoaded = false
+
+    let loadQuizzes () =
+        quizzes <- Storage.load Storage.quizzesPath defaultQuizzes
+        quizzesLoaded <- true
+
+    let private updateQuizzes updatedQuizzes =
+        if not quizzesLoaded then invalidOp "The quiz file could not be loaded. Fix the file and restart Quiz Studio before saving."
+        Storage.save Storage.quizzesPath updatedQuizzes
+        quizzes <- updatedQuizzes
 
     let getQuizTitles () : string list =
         quizzes |> List.map (fun q -> q.Title)
@@ -35,16 +49,16 @@ module QuestionsBank =
     let findQuiz (title: string) : Quiz option =
         quizzes |> List.tryFind (fun q -> q.Title = title)
 
-    let saveQuiz (title: string) (questions: Question list) =
-        let newQuiz = { Title = title.Trim(); Questions = questions }
+    let saveQuiz (title: string) durationMinutes (questions: Question list) =
+        let newQuiz = { Title = title.Trim(); Questions = questions; DurationMinutes = durationMinutes }
         let exists = quizzes |> List.exists (fun q -> q.Title = newQuiz.Title)
         if exists then
-            quizzes <- quizzes |> List.map (fun q -> if q.Title = newQuiz.Title then newQuiz else q)
+            quizzes |> List.map (fun q -> if q.Title = newQuiz.Title then newQuiz else q) |> updateQuizzes
         else
-            quizzes <- quizzes @ [ newQuiz ]
+            updateQuizzes (quizzes @ [ newQuiz ])
 
     let deleteQuiz (title: string) =
-        quizzes <- quizzes |> List.filter (fun q -> q.Title <> title)
+        quizzes |> List.filter (fun q -> q.Title <> title) |> updateQuizzes
 
     let mutable allQuestions : Question list = []
 
@@ -54,8 +68,8 @@ module QuestionsBank =
         match findQuiz title with
         | Some quiz ->
             allQuestions <- quiz.Questions
-            true
-        | None -> false
+            Some quiz
+        | None -> None
 
     let clearQuestions () =
         allQuestions <- []
@@ -74,6 +88,6 @@ module QuestionsBank =
     let removeQuestion id =
         allQuestions <- allQuestions |> List.filter (fun question -> question.Id <> id)
 
-    let publishQuiz title = saveQuiz title allQuestions
+    let publishQuiz title durationMinutes = saveQuiz title durationMinutes allQuestions
 
     let deleteQuizByName = deleteQuiz
