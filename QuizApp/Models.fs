@@ -3,6 +3,7 @@ namespace QuizApp
 type QuestionType =
     | MultipleChoice of options: string list
     | Written
+    | TrueFalse
 
 type Question = {
     Id: int
@@ -21,4 +22,12 @@ type Quiz = {
 type QuizState = {
     CurrentIndex: int
     UserAnswers: Map<int, string>
+}
+
+type StudentResult = {
+    StudentName: string
+    QuizTitle: string
+    Score: int
+    MaxScore: int
+    CompletedAt: System.DateTimeOffset
 }

@@ -12,6 +12,47 @@ module Program =
     let successColor = Color.FromArgb(16, 185, 129)
     let dangerColor = Color.FromArgb(239, 68, 68)
     let cardColor = Color.White
+    let private trueFalseOptions = [ "True"; "False" ]
+
+    let private withStorageError message action =
+        try action ()
+        with
+        | :? IO.IOException
+        | :? UnauthorizedAccessException
+        | :? Text.Json.JsonException
+        | :? InvalidOperationException as error ->
+            MessageBox.Show(message + "\n\n" + error.Message, "Quiz Studio", MessageBoxButtons.OK, MessageBoxIcon.Error) |> ignore
+
+    let private showStudentResults (owner: Form) =
+        withStorageError "Could not load student results." (fun () ->
+            let results = Storage.loadResults ()
+            use dialog = new Form(Text = "Student Results", Width = 900, Height = 520, MinimumSize = Size(650, 350), StartPosition = FormStartPosition.CenterParent)
+            let summary =
+                match results with
+                | [] -> "No student results yet."
+                | _ -> sprintf "Attempts: %d     Average score: %.1f%%" results.Length (List.averageBy QuizLogic.getPercentage results)
+            let header = new Label(Text = summary, Dock = DockStyle.Top, Height = 46, Padding = Padding(16, 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 11.0f, FontStyle.Bold))
+            let grid = new DataGridView(
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
+            )
+            for title in [ "Student"; "Quiz"; "Score"; "Date" ] do
+                grid.Columns.Add(title, title) |> ignore
+            for result in results do
+                grid.Rows.Add(
+                    result.StudentName,
+                    result.QuizTitle,
+                    sprintf "%d / %d (%.0f%%)" result.Score result.MaxScore (QuizLogic.getPercentage result),
+                    result.CompletedAt.LocalDateTime.ToString("g")
+                ) |> ignore
+            dialog.Controls.Add(grid)
+            dialog.Controls.Add(header)
+            dialog.ShowDialog(owner) |> ignore
+        )
 
     let promptInstructorPassword () : bool =
         let passDialog = new Form(
@@ -59,6 +100,7 @@ module Program =
     let main _ =
         Application.EnableVisualStyles()
         Application.SetCompatibleTextRenderingDefault(false)
+        withStorageError "Could not load the saved quizzes." QuestionsBank.loadQuizzes
 
         let mutable state : QuizState = { CurrentIndex = 0; UserAnswers = Map.empty }
         let mutable studentName = "Student"
@@ -289,6 +331,7 @@ module Program =
             let typeCombo = new ComboBox(Location = Point(35, 92), Width = 480, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11.0f))
             typeCombo.Items.Add("Multiple Choice (4 Options)") |> ignore
             typeCombo.Items.Add("Written Answer") |> ignore
+            typeCombo.Items.Add("True / False") |> ignore
             typeCombo.SelectedIndex <- 0
 
             let qTextLabel = new Label(Text = "Question Text:", Location = Point(35, 135), AutoSize = true, Font = new Font("Segoe UI", 10.0f, FontStyle.Bold))
@@ -327,6 +370,14 @@ module Program =
             let writtenAnsBox = new TextBox(Location = Point(0, 32), Width = 480, Font = new Font("Segoe UI", 11.5f), PlaceholderText = "Type the expected correct answer...")
             writtenPanel.Controls.Add(writtenLbl)
             writtenPanel.Controls.Add(writtenAnsBox)
+
+            let trueFalsePanel = new Panel(Location = Point(35, 235), Width = 480, Height = 120, Visible = false)
+            let trueFalseLabel = new Label(Text = "Correct Answer:", Location = Point(0, 5), AutoSize = true, Font = new Font("Segoe UI", 10.0f, FontStyle.Bold), ForeColor = successColor)
+            let trueFalseInput = new ComboBox(Location = Point(0, 32), Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11.0f))
+            for option in trueFalseOptions do trueFalseInput.Items.Add(option) |> ignore
+            trueFalseInput.SelectedIndex <- 0
+            trueFalsePanel.Controls.Add(trueFalseLabel)
+            trueFalsePanel.Controls.Add(trueFalseInput)
 
             let ptsLabel = new Label(Text = "Points:", Location = Point(35, 460), AutoSize = true, Font = new Font("Segoe UI", 10.0f, FontStyle.Bold))
             let ptsInput = new NumericUpDown(Location = Point(100, 457), Width = 90, Minimum = 1M, Maximum = 50M, Value = 2M, Font = new Font("Segoe UI", 11.0f))
@@ -403,6 +454,9 @@ module Program =
                 Cursor = Cursors.Hand
             )
 
+            let resultsBtn = new Button(Text = "View Student Results", Location = Point(575, 623), Width = 490, Height = 38, BackColor = headerColor, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold))
+            resultsBtn.Click.Add(fun _ -> showStudentResults form)
+
             let refreshQuizzesDropdown () =
                 existingCombo.Items.Clear()
                 for qName in QuestionsBank.getAvailableQuizzes () do
@@ -411,7 +465,11 @@ module Program =
             let refreshList () =
                 questionsListBox.Items.Clear()
                 QuestionsBank.allQuestions |> List.iteri (fun idx q ->
-                    let kind = match q.Type with MultipleChoice _ -> "MCQ" | Written -> "Written"
+                    let kind =
+                        match q.Type with
+                        | MultipleChoice _ -> "MCQ"
+                        | Written -> "Written"
+                        | TrueFalse -> "True / False"
                     questionsListBox.Items.Add(sprintf "%d. [%s • %d pts] %s  (Ans: %s)" (idx + 1) kind q.Points q.Text q.CorrectAnswer) |> ignore
                 )
                 publishBtn.Enabled <- not (List.isEmpty QuestionsBank.allQuestions)
@@ -430,19 +488,21 @@ module Program =
             deleteQuizBtn.Click.Add(fun _ ->
                 if existingCombo.SelectedIndex >= 0 then
                     let selectedName = existingCombo.SelectedItem.ToString()
-                    QuestionsBank.deleteQuizByName selectedName
-                    QuestionsBank.clearQuestions ()
-                    quizTitleBox.Clear()
-                    durationInput.Value <- decimal QuestionsBank.defaultDurationMinutes
-                    refreshQuizzesDropdown ()
-                    refreshList ()
-                    MessageBox.Show(sprintf "Quiz '%s' deleted." selectedName, "Deleted", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
+                    withStorageError "Could not delete the quiz." (fun () ->
+                        QuestionsBank.deleteQuizByName selectedName
+                        QuestionsBank.clearQuestions ()
+                        quizTitleBox.Clear()
+                        durationInput.Value <- decimal QuestionsBank.defaultDurationMinutes
+                        refreshQuizzesDropdown ()
+                        refreshList ()
+                        MessageBox.Show(sprintf "Quiz '%s' deleted." selectedName, "Deleted", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
+                    )
             )
 
             typeCombo.SelectedIndexChanged.Add(fun _ ->
-                let isMcq = (typeCombo.SelectedIndex = 0)
-                mcqPanel.Visible <- isMcq
-                writtenPanel.Visible <- not isMcq
+                mcqPanel.Visible <- typeCombo.SelectedIndex = 0
+                writtenPanel.Visible <- typeCombo.SelectedIndex = 1
+                trueFalsePanel.Visible <- typeCombo.SelectedIndex = 2
             )
 
             addBtn.Click.Add(fun _ ->
@@ -470,6 +530,10 @@ module Program =
                         for box in optionBoxes do box.Clear()
                         optionRadios.[0].Checked <- true
                         refreshList ()
+                elif typeCombo.SelectedIndex = 2 then
+                    QuestionsBank.addQuestion qText TrueFalse trueFalseInput.Text pts
+                    qTextBox.Clear()
+                    refreshList ()
                 else
                     let ansText = writtenAnsBox.Text.Trim()
                     if String.IsNullOrWhiteSpace(ansText) then
@@ -502,9 +566,11 @@ module Program =
                     MessageBox.Show("Please enter a Quiz Title (e.g. Math Quiz 1) before publishing.", "Title Required", MessageBoxButtons.OK, MessageBoxIcon.Warning) |> ignore
                     quizTitleBox.Focus() |> ignore
                 else
-                    QuestionsBank.publishQuiz title (int durationInput.Value)
-                    refreshQuizzesDropdown ()
-                    MessageBox.Show(sprintf "Quiz '%s' is now live! Students can select it from the Student Portal." title, "Published Successfully", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
+                    withStorageError "Could not publish the quiz." (fun () ->
+                        QuestionsBank.publishQuiz title (int durationInput.Value)
+                        refreshQuizzesDropdown ()
+                        MessageBox.Show(sprintf "Quiz '%s' is now live! Students can select it from the Student Portal." title, "Published Successfully", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
+                    )
             )
 
             mainCard.Controls.Add(formTitle)
@@ -514,6 +580,7 @@ module Program =
             mainCard.Controls.Add(qTextBox)
             mainCard.Controls.Add(mcqPanel)
             mainCard.Controls.Add(writtenPanel)
+            mainCard.Controls.Add(trueFalsePanel)
             mainCard.Controls.Add(ptsLabel)
             mainCard.Controls.Add(ptsInput)
             mainCard.Controls.Add(addBtn)
@@ -529,6 +596,7 @@ module Program =
             mainCard.Controls.Add(deleteQBtn)
             mainCard.Controls.Add(newQuizBtn)
             mainCard.Controls.Add(publishBtn)
+            mainCard.Controls.Add(resultsBtn)
 
             refreshQuizzesDropdown ()
             refreshList ()
@@ -628,6 +696,7 @@ module Program =
             let getCurrentInput () : string option =
                 let currentQ = QuestionsBank.allQuestions.[state.CurrentIndex]
                 match currentQ.Type with
+                | TrueFalse
                 | MultipleChoice _ ->
                     optionsPanel.Controls |> Seq.cast<Control> |> Seq.tryPick (function :? RadioButton as rb when rb.Checked -> Some rb.Text | _ -> None)
                 | Written ->
@@ -653,8 +722,7 @@ module Program =
                 progressBar.Value <- state.CurrentIndex + 1
                 questionLabel.Text <- currentQ.Text
 
-                match currentQ.Type with
-                | MultipleChoice options ->
+                let renderOptions options =
                     options |> List.iteri (fun idx opt ->
                         let rb = new RadioButton(
                             Text = opt,
@@ -668,6 +736,10 @@ module Program =
                         )
                         optionsPanel.Controls.Add(rb)
                     )
+
+                match currentQ.Type with
+                | MultipleChoice options -> renderOptions options
+                | TrueFalse -> renderOptions trueFalseOptions
                 | Written ->
                     let hintLabel = new Label(Text = "Type your answer below:", Top = 10, Left = 10, Width = 400, Height = 28, Font = new Font("Segoe UI", 11.0f), ForeColor = Color.Gray)
                     let tb = new TextBox(Top = 48, Left = 10, Width = 780, Height = 45, Font = new Font("Segoe UI", 13.5f), Text = (defaultArg savedAnswer ""))
@@ -712,9 +784,14 @@ module Program =
             homeBtn.Visible <- true
 
             let questions = QuestionsBank.allQuestions
-            let finalScore = QuizLogic.calculateScore questions state.UserAnswers
-            let maxScore = QuizLogic.getMaxScore questions
-            let percentage = if maxScore > 0 then (float finalScore / float maxScore) * 100.0 else 0.0
+            let result = {
+                StudentName = studentName
+                QuizTitle = currentQuizTitle
+                Score = QuizLogic.calculateScore questions state.UserAnswers
+                MaxScore = QuizLogic.getMaxScore questions
+                CompletedAt = DateTimeOffset.Now
+            }
+            let percentage = QuizLogic.getPercentage result
 
             let resultCard = new Panel(Width = 920, Height = 620, BackColor = cardColor, BorderStyle = BorderStyle.FixedSingle)
             workspacePanel.Controls.Add(resultCard)
@@ -729,7 +806,7 @@ module Program =
             )
 
             let scoreTitle = new Label(
-                Text = sprintf "%s — %s Score: %d / %d  (%.0f%%)" studentName currentQuizTitle finalScore maxScore percentage,
+                Text = sprintf "%s — %s Score: %d / %d  (%.0f%%)" studentName currentQuizTitle result.Score result.MaxScore percentage,
                 Location = Point(25, 22),
                 AutoSize = true,
                 Font = new Font("Segoe UI", 17.5f, FontStyle.Bold),
@@ -784,6 +861,7 @@ module Program =
             resultCard.Controls.Add(reviewTitle)
             resultCard.Controls.Add(reviewPanel)
             resultCard.Controls.Add(finishBtn)
+            withStorageError "Could not save this result to the student history." (fun () -> Storage.addResult result)
 
         navigateToWelcome ()
         Application.Run(form)

@@ -27,9 +27,21 @@ module QuestionsBank =
         }
     ]
 
-    let mutable quizzes : Quiz list = [
+    let private defaultQuizzes = [
         { Title = "F# Basics"; Questions = sampleQuestions; DurationMinutes = 1 }
     ]
+
+    let mutable private quizzes = defaultQuizzes
+    let mutable private quizzesLoaded = false
+
+    let loadQuizzes () =
+        quizzes <- Storage.load Storage.quizzesPath defaultQuizzes
+        quizzesLoaded <- true
+
+    let private updateQuizzes updatedQuizzes =
+        if not quizzesLoaded then invalidOp "The quiz file could not be loaded. Fix the file and restart Quiz Studio before saving."
+        Storage.save Storage.quizzesPath updatedQuizzes
+        quizzes <- updatedQuizzes
 
     let getQuizTitles () : string list =
         quizzes |> List.map (fun q -> q.Title)
@@ -41,12 +53,12 @@ module QuestionsBank =
         let newQuiz = { Title = title.Trim(); Questions = questions; DurationMinutes = durationMinutes }
         let exists = quizzes |> List.exists (fun q -> q.Title = newQuiz.Title)
         if exists then
-            quizzes <- quizzes |> List.map (fun q -> if q.Title = newQuiz.Title then newQuiz else q)
+            quizzes |> List.map (fun q -> if q.Title = newQuiz.Title then newQuiz else q) |> updateQuizzes
         else
-            quizzes <- quizzes @ [ newQuiz ]
+            updateQuizzes (quizzes @ [ newQuiz ])
 
     let deleteQuiz (title: string) =
-        quizzes <- quizzes |> List.filter (fun q -> q.Title <> title)
+        quizzes |> List.filter (fun q -> q.Title <> title) |> updateQuizzes
 
     let mutable allQuestions : Question list = []
 
